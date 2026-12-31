@@ -1,0 +1,123 @@
+# Builds the desktop app on every push to main and publishes it as the rolling
+# release `canary`, which installed apps update from. See docs/releases.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    # Files that are not part of the app. docs/agents/ and
+    # docs/manim-compatibility.md are: the MCP server bundles them.
+    paths-ignore:
+      - '.claude/**'
+      - 'CLAUDE.md'
+      - 'README.md'
+      - 'docs/agents.md'
+      - 'docs/desktop-shell.md'
+      - 'docs/releases.md'
+      - 'tools/sandbox/**'
+  # Build and test without publishing when a pull request touches the packaging.
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'electrobun.config.ts'
+      - 'package.json'
+      - 'bun.lock'
+      - 'shell/**'
+      - 'tools/release/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One release at a time: each build makes its patch against the published one.
+# Of several waiting pushes, only the newest runs.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BUN_VERSION: '1.4.5'
+  MCE_VERSION: 0.0.1-canary.${{ github.run_number }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run shell:typecheck
+      - run: bun test
+
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Not macos-26: Electrobun's own desktop tests avoid that image.
+          - {target: macos-arm64, runner: macos-15}
+          - {target: macos-x64, runner: macos-15-intel}
+          - {target: win-x64, runner: windows-2025}
+          - {target: win-arm64, runner: windows-11-arm}
+          - {target: linux-x64, runner: ubuntu-24.04}
+          - {target: linux-arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+
+      - name: Package the desktop app
+        env:
+          MCE_RELEASE_BASE_URL: https://github.com/${{ github.repository }}/releases/download/canary
+          # An ad-hoc signature: without any, macOS calls a downloaded app damaged.
+          ELECTROBUN_DEVELOPER_ID: '-'
+        # Through node, so that the runner's architecture decides the target.
+        run: node node_modules/electrobun/bin/electrobun.cjs build --env=canary
+
+      - name: Install WebKitGTK
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-0 libayatana-appindicator3-1 librsvg2-2 xvfb xauth
+      - name: Start the packaged app
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} bun tools/release/smoke.ts canary-${{ matrix.target }}
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-${{ matrix.target }}
+          path: artifacts/desktop/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: desktop-*
+          path: release-files
+          merge-multiple: true
+      - run: tools/release/publish.sh release-files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

@@ -52,7 +52,15 @@ This is a prototype built to get feedback. Several design choices are still
 open, and the editor has a **Lab** panel that switches between the variants so
 they can be compared side by side.
 
-## Run it
+## Download
+
+The [latest build](https://github.com/AJayClauGermany/Motion-Canvas-Editor/releases/tag/canary)
+has the desktop app for macOS, Windows and Linux. It is rebuilt on every push
+to `main`, and the app offers new builds by itself. It is not signed yet, so
+macOS and Windows warn on the first launch; the release page says what to
+click. How it works: [docs/releases.md](docs/releases.md).
+
+## Run it from source
 
 ```bash
 bun install

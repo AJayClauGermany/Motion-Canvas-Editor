@@ -466,6 +466,30 @@ const check = (name, ok, detail = '') => {
   }
   check(`all ${slugs.length} examples load in the editor`, failures.length === 0, failures.join(' | '));
 
+  // The update chip belongs to the desktop app; a stand-in plays the shell's part.
+  check('no update chip in a browser', (await page.locator('.update-chip').count()) === 0);
+  const desktop = await context.newPage();
+  desktop.on('console', m => ['error', 'warning'].includes(m.type()) && !/AudioContext/.test(m.text()) && problems.push(`[desktop ${m.type()}] ${m.text().slice(0, 400)}`));
+  await desktop.addInitScript(() => {
+    const show = detail => window.dispatchEvent(new CustomEvent('mce:update', {detail: {version: '1', ...detail}}));
+    window.__electrobunSendToHost = ({type, action}) => {
+      if (type !== 'mce:update') return;
+      if (action === 'status') show({phase: 'available', next: '2'});
+      if (action === 'download') show({phase: 'downloading', next: '2', progress: 42});
+      if (action === 'apply') show({phase: 'applying', next: '2'});
+    };
+    window.finishDownload = () => show({phase: 'ready', next: '2'});
+  });
+  await desktop.goto(base);
+  const chip = desktop.locator('.update-chip');
+  await chip.click();
+  const downloading = await chip.innerText();
+  await desktop.evaluate(() => window.finishDownload());
+  await desktop.screenshot({path: path.join(out, '12-update-ready.png'), clip: {x: 0, y: 0, width: 900, height: 44}});
+  const ready = await chip.innerText();
+  await chip.click();
+  check('the update chip offers, downloads and restarts', downloading === 'Downloading 42%' && ready === 'Restart to update' && (await chip.innerText()) === 'Restarting…', `${downloading} / ${ready}`);
+
   check('no console errors or Solid diagnostics', problems.length === 0, problems.slice(0, 5).join(' | '));
   await browser.close();
   const failed = checks.filter(c => !c.ok).length;

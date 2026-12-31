@@ -3,12 +3,14 @@
 // The shell is deliberately thin: it opens one window on the Vite build of
 // the web editor, which `electrobun.config.ts` copies from `dist/` into the app
 // bundle as `views://editor/`. It knows nothing about the editor's contents.
-import Electrobun, {ApplicationMenu, BrowserWindow} from 'electrobun/main';
-import {readFileSync} from 'node:fs';
+import Electrobun, {ApplicationMenu, BrowserWindow, Updater, Utils} from 'electrobun/main';
+import {readFileSync, writeFileSync} from 'node:fs';
 import {startHub, type Hub} from '../src/mcp/hub';
 import {DEFAULT_HUB_PORT} from '../src/mcp/protocol';
 import {createMcpServer} from '../src/mcp/server';
-import {capabilityProbe, pageErrorReporter} from './page-scripts';
+import {UPDATE_MESSAGE, type UpdateRequest} from '../src/update-protocol';
+import {capabilityProbe, pageErrorReporter, smokeTest} from './page-scripts';
+import {startUpdates} from './updates';
 
 const EDITOR_URL = 'views://editor/index.html';
 
@@ -46,12 +48,31 @@ function setAgentHub(enable: boolean, port: number) {
   }
 }
 
+// Checks the release this build came from for a newer one (docs/releases.md).
+// The page shows the state and asks for the next step (src/editor/UpdateChip.tsx).
+const updates = startUpdates(
+  Updater,
+  state => win.webview.executeJavascript(`window.dispatchEvent(new CustomEvent(${JSON.stringify(UPDATE_MESSAGE)}, {detail: ${JSON.stringify(state)}}))`),
+  text => console.error(`[shell] ${text}`),
+).catch(e => {
+  console.error(`[shell] updates are unavailable: ${(e as Error).message}`);
+  return null;
+});
+
+// MCE_SHELL_SMOKE=<file>: write whether the editor came up to that file, then
+// quit. The release workflow does this to every packaged app before publishing.
+const smokeFile = process.env.MCE_SHELL_SMOKE;
+
 // Messages posted by the page scripts through `__electrobunSendToHost`.
 Electrobun.events.on('host-message', (event: {data?: {detail?: unknown}}) => {
   const msg = event.data?.detail as {type?: string; enable?: boolean; port?: number} | undefined;
   if (msg?.type === 'shell:page-error') console.error('[shell] page error', JSON.stringify(msg));
-  else if (msg?.type === 'shell:probe') console.log('[shell] probe', JSON.stringify(msg));
+  else if (msg?.type === 'shell:smoke' && smokeFile) {
+    writeFileSync(smokeFile, JSON.stringify(msg));
+    Utils.quit();
+  } else if (msg?.type === 'shell:probe') console.log('[shell] probe', JSON.stringify(msg));
   else if (msg?.type === 'mce:agent-hub') setAgentHub(!!msg.enable, Number(msg.port) || DEFAULT_HUB_PORT);
+  else if (msg?.type === UPDATE_MESSAGE) void updates.then(u => u?.handle((msg as UpdateRequest).action));
 });
 
 // Diagnostics: MCE_SHELL_PROBE=1 logs which web platform features the webview
@@ -61,10 +82,11 @@ const probe = process.env.MCE_SHELL_PROBE;
 win.webview.on('dom-ready', () => {
   console.log(`[shell] dom-ready ${win.webview.url ?? url}`);
   if (probe) win.webview.executeJavascript(probe === '1' ? capabilityProbe : readFileSync(probe, 'utf8'));
+  if (smokeFile) win.webview.executeJavascript(smokeTest);
 });
 
 // Roles map to native behaviour; actions come back as events below.
-// Electrobun 2.0.7 has no application menu on Linux (it only logs a warning).
+// Electrobun 2.0.8 has no application menu on Linux (it only logs a warning).
 if (process.platform !== 'linux') ApplicationMenu.setApplicationMenu([
   // On macOS the first entry is the application menu.
   {

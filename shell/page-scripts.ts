@@ -76,3 +76,24 @@ export const capabilityProbe = `(() => {
     bodyText: (document.body.innerText || '').slice(0, 200),
   });
 })();`;
+
+/**
+ * Waits for the editor to compile and render its first scene, then reports
+ * whether it did. Only run on request (MCE_SHELL_SMOKE=<file>).
+ */
+export const smokeTest = `(() => {
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const ok = !!document.querySelector('.topbar .status.ok');
+    if (!ok && Date.now() - started < 45000) return;
+    clearInterval(timer);
+    window.__electrobunSendToHost({
+      type: 'shell:smoke',
+      ok,
+      status: (document.querySelector('.topbar .status') || {}).textContent,
+      version: (document.querySelector('.update-chip') || {}).textContent,
+      userAgent: navigator.userAgent,
+      bodyText: ok ? undefined : (document.body.innerText || '').slice(0, 500),
+    });
+  }, 250);
+})();`;
