@@ -10,6 +10,7 @@ import {SidePanel} from './SidePanel';
 import {restoreSizes} from './Splitter';
 import {createEditorState, EditorContext, useEditor} from './state';
 import {Timeline} from './Timeline';
+import {UpdateChip} from './UpdateChip';
 
 /** "New": one click for a blank scene, a menu for the other ways to start. */
 function NewMenu() {
@@ -179,6 +180,7 @@ function TopBar() {
         <span>Motion Canvas Editor</span>
         <span class="tag">prototype</span>
       </div>
+      <UpdateChip />
       <label class="field">
         <span>Scene</span>
         <select class="scene-select" value={ed.exampleSlug()} onChange={e => ed.loadExample(e.currentTarget.value)} aria-label="Scene">

@@ -4,7 +4,7 @@ A portable, Manim-like animation editor built with web tech:
 
 | Layer | Tech | Package / version checked 2026-11-21 |
 |---|---|---|
-| Desktop shell | **Electrobun 2** (Bun main process, system webview or GPU-native UI). **Not Electron.** | `electrobun@2.0.7` (Hutch 0.30.0, Bun 1.4.4) |
+| Desktop shell | **Electrobun 2** (Bun main process, system webview or GPU-native UI). **Not Electron.** | `electrobun@2.0.8` (Hutch 0.31.0, Bun 1.4.4) |
 | Editor UI (main) | **Solid 2**, rendered in an Electrobun webview. **Not Solid 1.x and not React**: read the `solid-2.0` skill (`.claude/skills/solid-2.0/SKILL.md`) before writing Solid code | `solid-js@2.0.3`, `@solidjs/web@2.0.3`, `@solidjs/vite-plugin@3.0.1` (needs `@babel/core`) |
 | Native GPU UI (selective) | **Electrobun UI**: Zig HTML/CSS engine on WebGPU (Dawn), no webview. Part of the `electrobun` package. Uses Electrobun's own JSX library, Warren, **not Solid**. Only for specific surfaces (see Architecture) | `import { createUIWindow } from "electrobun/main/ui"`, `jsxImportSource: "electrobun/main/ui"` |
 | Animation engine | **Canvas Commons**, the community fork of Motion Canvas. Use `@canvas-commons/*`, **not** `@motion-canvas/*` | `@canvas-commons/{core,2d,editor,player,vite-plugin,ffmpeg}@0.4.0` (`next` tag exists) |
@@ -83,6 +83,7 @@ None of this sandbox tooling is needed on a normal dev machine: use `hutch` / `b
 | `src/mcp/` | MCP server for outside AI agents (`docs/agents.md`): `server.ts` tools/prompts/resources, `hub.ts` the 127.0.0.1 HTTP server the editor page connects to, `protocol.ts` shared message types. `src/editor/agent.ts` is the page's side |
 | `docs/agents/` | Docs the MCP server serves to agents (`read_docs`), imported as text. Every complete scene in them must compile with no hints (`tests/agent.test.ts`) |
 | `shell/`, `electrobun.config.ts` | Electrobun desktop shell around the Vite build (`docs/desktop-shell.md`) |
+| `.github/workflows/release.yml`, `tools/release/` | Every push to `main` builds, starts and publishes the desktop app as the rolling release `canary` (`docs/releases.md`) |
 | `examples/<slug>/` | Bundled scenes: `scene.civet`, `meta.json` (`style`: `manim` or `canvas-commons`), and the source it was ported from: `manim.py` for Manim examples, `original.tsx` for native ones (`cc-*`) |
 | `harness.html`, `src/harness.ts` | Editor-less page exposing `window.harness` for headless rendering |
 | `tests/` | `bun test` unit tests for the DOM-free modules |
@@ -123,6 +124,7 @@ bun run shell:dev        # desktop app (sandbox: see quirks above)
 - **Mediabunny is MPL-2.0 and must stay unmodified** (`THIRD_PARTY_NOTICES.md`). Do not vendor or patch it; keep its use inside `renderVideo`.
 - **One exporter for people and agents** (`src/editor/export.ts`): every kind works with no options (`exportDefaults`). Video, GIF and image are rendered frame by frame in a fresh hidden harness (`harness.html?agent&fps=…&scale=…`), so the result does not depend on the preview's quality or on playback speed; `engine.record` (real time) is only the fallback when WebCodecs is missing. Keep a new format reachable from both the Export dialog and `export_scene`.
 - **The agent and the user share the document.** `catchUp` in `src/mcp/server.ts` tells an agent what changed in the editor since it last read it (once, as a diff), `write_scene` refuses to replace work the agent has not been shown (`seen` advances only through `CatchUp.shown`, when an answer really carries the text or its diff; `tests/mcp-guard.test.ts`), and the page marks the lines an agent changed (`agentLines`). Exported files reach the MCP server as binary WebSocket frames (`BLOB_CHUNK`), and the hub writes them.
+- **App updates**: `shell/updates.ts` drives Electrobun's `Updater` (injected, so `tests/updates.test.ts` runs without Electrobun) and sends an `UpdateState` (`src/update-protocol.ts`) to the page, where `UpdateChip.tsx` shows it. Nothing is downloaded or installed without a click. A file that ends up in the app must not be listed in the workflow's `paths-ignore`.
 - **Every user-facing design choice still under evaluation is a Lab flag** in `src/editor/settings.ts`. Add a flag rather than hard-coding a new variant.
 
 - **Main editor UI** (timeline, inspector, scene tree, code panes, preview) is **Solid 2 in an Electrobun webview** (`BrowserWindow` / `BrowserView`).

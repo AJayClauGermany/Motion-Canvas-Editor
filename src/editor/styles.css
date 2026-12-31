@@ -1655,6 +1655,22 @@ label.button input {
   color: var(--cat-indicate);
   border-color: var(--cat-indicate);
 }
+.update-chip {
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--text-faint);
+  background: transparent;
+  border-color: transparent;
+}
+.update-chip.available,
+.update-chip.ready {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.update-chip.error {
+  color: var(--cat-indicate);
+  border-color: var(--cat-indicate);
+}
 .menu-pop .menu-note {
   margin: 4px 6px 6px;
   max-width: 290px;
