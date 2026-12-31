@@ -59,7 +59,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {target: macos-arm64, runner: macos-26}
+          # Not macos-26: Electrobun's own desktop tests avoid that image.
+          - {target: macos-arm64, runner: macos-15}
           - {target: macos-x64, runner: macos-15-intel}
           - {target: win-x64, runner: windows-2025}
           - {target: win-arm64, runner: windows-11-arm}

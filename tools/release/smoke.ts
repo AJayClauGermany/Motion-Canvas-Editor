@@ -5,7 +5,7 @@ import {existsSync, mkdtempSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
-const TIMEOUT_MS = 90_000;
+const TIMEOUT_MS = 75_000;
 
 const target = process.argv[2];
 const root = resolve('build', target ?? '');
@@ -34,6 +34,21 @@ function findProgram(): string | undefined {
   return setup && join(temp, setup);
 }
 
+/** Setup starts the app without its output. Start the installed copy again to see what it says. */
+async function showWindowsOutput() {
+  console.log(Bun.spawnSync(['tasklist', '/v', '/fo', 'csv']).stdout.toString().split('\n').filter(line => /launcher|bun|webview|setup/i.test(line)).join('\n'));
+  const installed = join(process.env.LOCALAPPDATA ?? '', 'dev.motioncanvaseditor.app', 'canary', 'app', 'bin', 'launcher.exe');
+  console.log(`smoke: starting ${installed} again with its output`);
+  const again = Bun.spawn([installed], {
+    env: {...process.env, MCE_SHELL_SMOKE: report, MCE_SHELL_PROBE: '1', ELECTROBUN_CONSOLE: '1'},
+    stdout: 'inherit',
+    stderr: 'inherit',
+  });
+  await Promise.race([again.exited, Bun.sleep(60_000)]);
+  console.log('smoke: exit code', again.exitCode, 'report', existsSync(report) ? readFileSync(report, 'utf8') : 'none');
+  again.kill();
+}
+
 const program = findProgram();
 if (!program) throw new Error(`smoke: nothing to start for ${target}`);
 
@@ -49,6 +64,7 @@ app.kill();
 
 if (!existsSync(report)) {
   console.error(`smoke: the app did not report within ${TIMEOUT_MS / 1000} s`);
+  if (process.platform === 'win32') await showWindowsOutput();
   process.exit(1);
 }
 const result = JSON.parse(readFileSync(report, 'utf8')) as {ok: boolean};
