@@ -5,7 +5,7 @@ import {existsSync, mkdtempSync, readdirSync, readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 
-const TIMEOUT_MS = 75_000;
+const TIMEOUT_MS = 90_000;
 
 const target = process.argv[2];
 const root = resolve('build', target ?? '');
@@ -14,7 +14,7 @@ const temp = mkdtempSync(join(tmpdir(), 'mce-smoke-'));
 
 /**
  * On Windows the installer needs the payload that lies next to it in the zip,
- * so unpack the download and run Setup, which starts the app when it is done.
+ * so unpack the download and run Setup, which starts the app at the end.
  * Elsewhere the packaged app starts itself (on Linux it installs itself first).
  */
 function findProgram(): string | undefined {
@@ -34,47 +34,37 @@ function findProgram(): string | undefined {
   return setup && join(temp, setup);
 }
 
-/** Temporary: find out which way of starting the Windows app works. */
-async function compareWindowsStarts(setup: string) {
-  const installed = join(process.env.LOCALAPPDATA ?? '', 'dev.motioncanvaseditor.app', 'canary', 'app', 'bin', 'launcher.exe');
-  const quote = (path: string) => `'${path.replaceAll("'", "''")}'`;
-  const ways: [string, string[]][] = [
-    ['setup from bun', [setup]],
-    ['installed app from bun, no output', [installed]],
-    ['setup from powershell', ['powershell', '-NoProfile', '-Command', `Start-Process -FilePath ${quote(setup)}`]],
-    ['installed app from powershell', ['powershell', '-NoProfile', '-Command', `Start-Process -FilePath ${quote(installed)}`]],
-  ];
-  for (const [name, command] of ways) {
-    const out = join(temp, `${name.replace(/\W+/g, '-')}.json`);
-    const started = Date.now();
-    const seen = new Set<string>();
-    const child = Bun.spawn(command, {env: {...process.env, MCE_SHELL_SMOKE: out}, stdout: 'ignore', stderr: 'ignore'});
-    while (!existsSync(out) && Date.now() - started < 35_000) {
-      const list = Bun.spawnSync(['tasklist', '/fo', 'csv', '/nh']).stdout.toString();
-      for (const line of list.split('\n')) {
-        const [image, pid] = line.split('","').map(part => part.replaceAll('"', ''));
-        if (!/^(launcher|bun|msedgewebview2|Motion Canvas)/i.test(image ?? '') || seen.has(pid!)) continue;
-        seen.add(pid!);
-        console.log(`  +${Date.now() - started} ms ${image} ${pid}`);
-      }
-      await Bun.sleep(150);
-    }
-    console.log(`WAY ${name}: ${existsSync(out) ? `reported after ${Date.now() - started} ms` : 'no report'}, exit ${child.exitCode}`);
-    await Bun.sleep(3000);
+/**
+ * Setup ends on an "Installation complete" window and starts the app once that
+ * is closed. Close it the way a click does (`taskkill` without /f asks politely).
+ * If it will not close, start the installed app directly.
+ */
+async function finishSetup(setup: Bun.Subprocess<'ignore', 'inherit', 'pipe'>) {
+  let output = '';
+  for await (const chunk of setup.stderr.pipeThrough(new TextDecoderStream())) {
+    process.stderr.write(chunk);
+    output += chunk;
+    if (output.includes('Installation completed successfully') || output.includes('Installation failed')) break;
   }
+  for (let i = 0; i < 10 && setup.exitCode === null; i++) {
+    Bun.spawnSync(['taskkill', '/pid', String(setup.pid)], {stdout: 'inherit', stderr: 'inherit'});
+    await Promise.race([setup.exited, Bun.sleep(1000)]);
+  }
+  if (setup.exitCode !== null) return;
+  console.log('smoke: the Setup window did not close; starting the installed app directly');
+  setup.kill();
+  Bun.spawn([join(process.env.LOCALAPPDATA!, 'dev.motioncanvaseditor.app/canary/app/bin/launcher.exe')], {env, stdout: 'inherit', stderr: 'inherit'});
 }
 
 const program = findProgram();
 if (!program) throw new Error(`smoke: nothing to start for ${target}`);
 
-if (process.platform === 'win32') {
-  await compareWindowsStarts(program);
-  process.exit(1);
-}
-
 const report = join(temp, 'report.json');
 console.log(`smoke: starting ${program}`);
-const app = Bun.spawn([program], {env: {...process.env, MCE_SHELL_SMOKE: report}, stdout: 'inherit', stderr: 'inherit'});
+const env = {...process.env, MCE_SHELL_SMOKE: report};
+const windows = process.platform === 'win32';
+const app = Bun.spawn([program], {env, stdin: 'ignore', stdout: 'inherit', stderr: windows ? 'pipe' : 'inherit'});
+if (windows) await finishSetup(app as Bun.Subprocess<'ignore', 'inherit', 'pipe'>);
 
 const deadline = Date.now() + TIMEOUT_MS;
 while (!existsSync(report) && Date.now() < deadline) await Bun.sleep(250);

@@ -46,7 +46,7 @@ $rows
 **First launch.** The app is not signed with a paid certificate yet, so the system asks once:
 
 - **macOS**: open the disk image, drag the app to Applications and open it. When macOS blocks it, go to System Settings → Privacy & Security and click **Open Anyway**.
-- **Windows**: unzip everything, then run Setup. If SmartScreen appears, click **More info → Run anyway**.
+- **Windows**: unzip everything, then run Setup; the app opens when you close the "Installation complete" window. If SmartScreen appears, click **More info → Run anyway**.
 - **Linux**: unpack and run \`./installer\`. It needs WebKitGTK 4.1 (Debian/Ubuntu: \`sudo apt install libwebkit2gtk-4.1-0 libayatana-appindicator3-1\`).
 
 After that the app finds new builds by itself: click **Update available** next to its name, then **Restart to update**.
