@@ -10,14 +10,36 @@ const TIMEOUT_MS = 90_000;
 const target = process.argv[2];
 const root = resolve('build', target ?? '');
 if (!target || !existsSync(root)) throw new Error(`smoke: no build at ${root}`);
-const launcher = readdirSync(root)
-  .flatMap(name => [join(root, name, 'Contents/MacOS/launcher'), join(root, name, 'bin/launcher.exe'), join(root, name, 'bin/launcher')])
-  .find(path => existsSync(path));
-if (!launcher) throw new Error(`smoke: no launcher under ${root}`);
+const temp = mkdtempSync(join(tmpdir(), 'mce-smoke-'));
 
-const report = join(mkdtempSync(join(tmpdir(), 'mce-smoke-')), 'report.json');
-console.log(`smoke: starting ${launcher}`);
-const app = Bun.spawn([launcher], {env: {...process.env, MCE_SHELL_SMOKE: report}, stdout: 'inherit', stderr: 'inherit'});
+/**
+ * On Windows the installer needs the payload that lies next to it in the zip,
+ * so unpack the download and run Setup, which starts the app when it is done.
+ * Elsewhere the packaged app starts itself (on Linux it installs itself first).
+ */
+function findProgram(): string | undefined {
+  if (!target.startsWith('canary-win-')) {
+    return readdirSync(root)
+      .flatMap(name => [join(root, name, 'Contents/MacOS/launcher'), join(root, name, 'bin/launcher')])
+      .find(path => existsSync(path));
+  }
+  const artifacts = resolve('artifacts/desktop');
+  const zip = readdirSync(artifacts).find(name => name.startsWith(`${target}-`) && name.endsWith('.zip'));
+  if (!zip) return undefined;
+  // Windows' own tar reads zip files; the GNU tar that Git Bash puts first on PATH does not.
+  const tar = join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+  const unpacked = Bun.spawnSync([tar, '-xf', join(artifacts, zip), '-C', temp], {stdout: 'inherit', stderr: 'inherit'});
+  if (!unpacked.success) throw new Error(`smoke: could not unpack ${zip}`);
+  const setup = readdirSync(temp).find(name => name.endsWith('.exe'));
+  return setup && join(temp, setup);
+}
+
+const program = findProgram();
+if (!program) throw new Error(`smoke: nothing to start for ${target}`);
+
+const report = join(temp, 'report.json');
+console.log(`smoke: starting ${program}`);
+const app = Bun.spawn([program], {env: {...process.env, MCE_SHELL_SMOKE: report}, stdout: 'inherit', stderr: 'inherit'});
 
 const deadline = Date.now() + TIMEOUT_MS;
 while (!existsSync(report) && Date.now() < deadline) await Bun.sleep(250);
